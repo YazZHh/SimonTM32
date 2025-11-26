@@ -18,7 +18,11 @@ void init_LD2(void) {
     GPIOA_PUPDR &= 0xFFFFF3FF;
 }
 
-void init_PB(void) { /* GPIOC_MODER = ... */ }
+void init_PB(void) {
+    RCC_AHB1ENR |= 4;
+    GPIOC_MODER = (GPIOC_MODER & ~GPIO_MODE_MASK(13)) | GPIO_MODE(13, GPIO_MODE_INPUT);
+    GPIOC_PUPDR &= 0xFFFFFFFF1;
+}
 
 /* Ne pas optimiser cette fonction : on dépend du nombre
  * approximatif d'instructions qu'elle exécute
@@ -53,8 +57,44 @@ void _puts(const char *c) {
 }
 
 char _getc(void) {
-    /* À compléter */
-    return 0;
+    char c;
+    scanf("%c", &c);
+    return c;
+}
+
+void button(void){
+    if (GPIOC_IDR & (1 << 13)){     // Bouton relâché
+        GPIOA_BSRR = GPIO5 << 16;
+    } else {                        // Bouton appuyéé
+        GPIOA_BSRR = GPIO5;
+    }
+}
+
+void clignote(void){
+    GPIOA_BSRR = GPIO5;             // Éteindre la led
+    tempo_500ms();
+    tempo_500ms();
+    GPIOA_BSRR = GPIO5 << 16;       // Allumer la led
+    tempo_500ms();
+    tempo_500ms();
+}
+
+void programme_3(void){
+    if (GPIOC_IDR & (1 << 13)){     // Bouton relaché
+        clignote();
+    } else {                        // Bouton appuyé
+        GPIOA_BSRR = GPIO5;
+    }
+}
+
+void afficher(char c){
+    printf("%c", c);
+}
+
+void retour_ligne(void){
+
+    afficher(0x0A);
+    afficher(0x0D);
 }
 
 int main(void) {
@@ -69,7 +109,51 @@ int main(void) {
     printf("APB2CLK= %9lu Hz\r\n", get_APB2CLK());
     printf("\r\n");
 
-    while (1)
-        ;
+    
+    init_LD2();
+    init_USART();
+    init_PB();
+
+    // while (1){
+    //     if (GPIOC_IDR & (1 << 13)){     // Bouton relaché
+    //         afficher('P');
+    //         afficher('o');
+    //         afficher('l');
+    //         afficher('y');
+    //         afficher('t');
+    //         afficher('e');
+    //         afficher('c');
+    //         afficher('h');
+    //     } else {                        // Bouton appuyé
+    //         retour_ligne();
+    //         afficher('G');
+    //         afficher('r');
+    //         afficher('e');
+    //         afficher('n');
+    //         afficher('o');
+    //         afficher('b');
+    //         afficher('l');
+    //         afficher('e');
+    //     }
+    // }
+    afficher('P');
+    afficher('o');
+    afficher('l');
+    afficher('y');
+    afficher('t');
+    afficher('e');
+    afficher('c');
+    afficher('h');
+    tempo_500ms();
+    tempo_500ms();
+    retour_ligne();
+    afficher('G');
+    afficher('r');
+    afficher('e');
+    afficher('n');
+    afficher('o');
+    afficher('b');
+    afficher('l');
+    afficher('e');
     return 0;
 }
