@@ -15,6 +15,8 @@
 #define USE_RAW_REGISTER 1
 #endif
 
+uint32_t i;
+
 void init_LD2(void) {
 #if USE_RAW_REGISTER
     /* on positionne ce qu'il faut dans les différents
@@ -147,6 +149,10 @@ void sys_tick_handler() {
      * pour plus de détails.
      */
     /* ... */
+    if (i % 1000 == 0)
+        GPIOA_BSRR = GPIO5 << 16;       // Allumer la led
+    else if (i % 1000 == 500)
+        GPIOA_BSRR = GPIO5;             // Éteindre la led
 }
 
 void _putc(const char c) {
@@ -199,6 +205,24 @@ void exti15_10_isr() {
     mode = mode ^ 1; /* switch the mode value 0 <-> 1 */
 }
 
+// void init_USART(void) {
+//     GPIOA_MODER = (GPIOA_MODER & 0xFFFFFF0F) | 0x000000A0;
+//     GPIOA_AFRL = (GPIOA_AFRL & 0xFFFF00FF) | 0x00007700;
+//     USART2_BRR = get_APB1CLK() / 9600;
+//     USART2_CR3 = 0;
+//     USART2_CR2 = 0;
+// }
+
+// void init_LD2(void) {
+//     /* on positionne ce qu'il faut dans les différents
+//        registres concernés */
+//     RCC_AHB1ENR |= 0x01;
+//     GPIOA_MODER = (GPIOA_MODER & 0xFFFFF3FF) | 0x00000400;
+//     GPIOA_OTYPER &= ~(0x1 << 5);
+//     GPIOA_OSPEEDR |= 0x03 << 10;
+//     GPIOA_PUPDR &= 0xFFFFF3FF;
+// }
+
 int main(void) {
     printf("\e[2J\e[1;1H\r\n");
     printf("\e[01;32m*** Welcome to Nucleo F446 ! ***\e[00m\r\n");
@@ -212,8 +236,14 @@ int main(void) {
     printf("\r\n");
 
     init_LD2();
+    init_USART();
 
-    while (1)
-        ;
+    systick_init(1000);
+
+    i=0;
+    while (1){  
+        sys_tick_handler();
+        i++;
+    }
     return 0;
 }
