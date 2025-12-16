@@ -11,10 +11,8 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-
-#ifndef USE_RAW_REGISTER
-#define USE_RAW_REGISTER 0
-#endif
+#include <stdlib.h>
+#include <stdbool.h>
 
 #define LED_1 GPIO7
 #define LED_2 GPIO6
@@ -147,6 +145,7 @@ void init_SW4_EXTI(void) {
     exti_enable_request(EXTI6);
     exti_set_trigger(EXTI6, EXTI_TRIGGER_FALLING);
     exti_reset_request(EXTI6);
+    nvic_enable_irq(NVIC_EXTI9_5_IRQ);
 }
 
 void init_switches(void){
@@ -162,30 +161,11 @@ void init_switches(void){
 }
 
 int is_on(uint16_t sw){
-    return (gpio_get(GPIOB, sw) != 0);
-}
-
-void init_rng(void) {
-    *((volatile uint32_t *)0x40023834) |= (1 << 6); // Bit 6 pour RNGEN
-    
-    // 2. Activation du périphérique RNG (Registre de Contrôle)
-    // RNG_CR est le registre de contrôle du RNG
-    // 0x50060800 est l'adresse de RNG->CR
-    *((volatile uint32_t *)0x50060800) |= (1 << 2); // Bit 2 pour RNGEN
-
-    // 3. Temporisation
-    for (volatile int i = 0; i < 10000; i++) {
-        __asm__("nop");
-    }
-}
-
-uint32_t get_random_number(void) {
-    while ((RNG_SR & RNG_SR_DRDY) == 0){}
-    return RNG_DR;
+    return gpio_get(GPIOB, sw);
 }
 
 int generate_next_led_index(void) {
-    return (get_random_number() % 4) + 1;
+    return (rand() % 4) + 1;
 }
 
 void init_BP(void) {
@@ -322,11 +302,7 @@ int _async_puts(const char *s) {
 static volatile uint32_t mode = 0;
 
 void exti15_10_isr() {
-#if USE_RAW_REGISTER
-    EXTI_PR |= (1 << 13); /* Clear pending register EXTIPR[13] */
-#else
     exti_reset_request(EXTI13);
-#endif
     mode = mode ^ 1; /* switch the mode value 0 <-> 1 */
 }
 
@@ -339,110 +315,176 @@ void retour_ligne(void){
     afficher(0x0D);
 }
 
+volatile bool is_exti_enabled = true;
+
+void disable_sw_exti(void) {
+    exti_disable_request(EXTI3); // Switch 4
+    exti_disable_request(EXTI4); // Switch 3
+    exti_disable_request(EXTI5); // Switch 2
+    exti_disable_request(EXTI6); // Switch 1
+    exti_reset_request(EXTI3);
+    exti_reset_request(EXTI4);
+    exti_reset_request(EXTI5);
+    exti_reset_request(EXTI6);
+    is_exti_enabled = false;
+}
+
+void enable_sw_exti(void) {
+    exti_reset_request(EXTI3);
+    exti_reset_request(EXTI4);
+    exti_reset_request(EXTI5);
+    exti_reset_request(EXTI6);
+    exti_enable_request(EXTI3);
+    exti_enable_request(EXTI4);
+    exti_enable_request(EXTI5);
+    exti_enable_request(EXTI6);
+    is_exti_enabled = true;
+}
+
 int sequence_master[MAX_SEQENCE_LENGTH];
 int current_level_length = 0; 
 volatile bool is_user_turn = false;
 int user_input_index = 0;
+volatile int pending_input = 0;
 
 void check_user_input(int pressed_led_index) {
-    if (is_user_turn){
-        uint16_t pin = get_pin_from_index(pressed_led_index);
-        
-        if (pin != 0) {
-            set_led(pin);
-            current_led_to_flash = pin;
-            led_on_time_ms = 0;
-        }
-        if (user_input_index < current_level_length && sequence_master[user_input_index] == pressed_led_index) {
-            user_input_index++;
-            if (user_input_index == current_level_length)
-                is_user_turn = false;
-        }
-        else
+    uint16_t pin = get_pin_from_index(pressed_led_index);
+    set_led(pin);
+    current_led_to_flash = pin;
+    led_on_time_ms = 0;
+
+    if (sequence_master[user_input_index] == pressed_led_index) {
+        user_input_index++;
+        if (user_input_index == current_level_length)
             is_user_turn = false;
+    } else {
+        is_user_turn = false;
     }
 }
 
-void exti3_isr(void) { 
+
+void exti3_isr(void) {
     exti_reset_request(EXTI3);
-    check_user_input(4);
+    if (is_user_turn && pending_input == 0)
+        pending_input = 1;
 }
 
 void exti4_isr(void) { 
     exti_reset_request(EXTI4);
-    check_user_input(3);
+    if (is_user_turn && pending_input == 0)
+        pending_input = 2;
 }
 
 void exti9_5_isr(void) { 
     if (exti_get_flag_status(EXTI5)){
         exti_reset_request(EXTI5);
-        check_user_input(2);
+        if (is_user_turn && pending_input == 0)
+            pending_input = 3;
     }
     if (exti_get_flag_status(EXTI6)){
         exti_reset_request(EXTI6);
-        check_user_input(1);
+        if (is_user_turn && pending_input == 0)
+            pending_input = 4;
     }
 }
 
 int main(void) {
-    printf("\e[2J\e[1;1H\r\n"); // Pour clear le terminal
-    printf("WALLAH");
-
     init_led_group();
     init_USART();
     systick_init(1000);
-
-    tempo_500ms();
-
-    printf("WALLAH");
     init_BP();
     init_switches();
-    init_rng();
 
-    clear_led_group();
+    printf("\e[2J\e[1;1H\r\n"); // Pour clear le terminal
+    printf("\e[01;31m\tSimonTM32 v0.1\e[00m\r\n");
 
-    printf("WALLAH");
+    while(1){
+        clear_led_group();
+        retour_ligne();
 
-    while (1){
-        current_level_length++;
+        uint16_t tmp = 0;
+        printf("Appuyez sur le bouton USER pour commencer la partie.");
+        while (GPIOC_IDR & (1 << 13))
+            tmp++;
+        srand(tmp);
 
-        printf("\r\n--- NIVEAU %d ---\r\n", current_level_length);
-        
-        if (current_level_length <= MAX_SEQENCE_LENGTH)
-            sequence_master[current_level_length - 1] = generate_next_led_index(); 
-        else {
-            printf("Niveau max atteint, fin de la partie !");
-            break; 
-        }
+        while (1){
+            current_level_length++;
+            printf("\r\n--- NIVEAU %d ---\r\n", current_level_length);
+            
+            if (current_level_length <= MAX_SEQENCE_LENGTH)
+                sequence_master[current_level_length - 1] = generate_next_led_index(); 
+            else {
+                printf("Niveau max atteint, fin de la partie !");
+                break; 
+            }
 
-        for (int i = 0; i < current_level_length; i++) {            
-            uint16_t pin = get_pin_from_index(sequence_master[i]);
-            set_led(pin);
-            tempo_500ms();
-            clear_led(pin);
-            tempo_500ms();
-        }
-
-        is_user_turn = true;
-        user_input_index = 0;
-        
-        printf("Votre tour ! Répétez la séquence...\r\n");
-
-        while (is_user_turn && user_input_index < current_level_length) {}
-
-        if (user_input_index == current_level_length) {
-            printf("Réussi ! Préparation du niveau suivant...\r\n");
-            tempo_500ms();
-        } else {
-            printf("\r\nGAME OVER ! Vous avez atteint le niveau %d\r\n", current_level_length - 1);
-            for (int i = 0; i < 3; i++) {
-                set_led_group();
+            for (int i = 0; i < current_level_length; i++) {            
+                uint16_t pin = get_pin_from_index(sequence_master[i]);
+                set_led(pin);
+                printf("LED_%d", sequence_master[i]);
+                retour_ligne();
                 tempo_500ms();
-                clear_led_group();
+                clear_led(pin);
                 tempo_500ms();
             }
-            break;
+
+            is_user_turn = true;
+            user_input_index = 0;
+            
+            printf("Votre tour ! Répétez la séquence...\r\n");
+
+            while (is_user_turn && user_input_index < current_level_length) {
+                if (pending_input != 0) {
+                    int last_pressed_index = pending_input; 
+                    disable_sw_exti();
+                    check_user_input(last_pressed_index);
+                    pending_input = 0;
+                    uint16_t current_switch_pin = 0;
+                    switch (last_pressed_index) {
+                        case 1: current_switch_pin = SWITCH_4; break;
+                        case 2: current_switch_pin = SWITCH_3; break;
+                        case 3: current_switch_pin = SWITCH_2; break;
+                        case 4: current_switch_pin = SWITCH_1; break;
+                    }
+                    if (is_on(current_switch_pin))
+                        printf("ison");
+                    else
+                        printf("isoff");
+                    retour_ligne();
+                    
+                    tempo_500ms();
+                    while (is_on(current_switch_pin)) {
+                        ;
+                    }
+
+                    printf("isoff2");
+                    retour_ligne();
+                    pending_input = 0;
+                    enable_sw_exti();
+                }
+            }
+            if (user_input_index == current_level_length) {
+                printf("Réussi ! Préparation du niveau suivant...\r\n");
+                tempo_500ms();
+                enable_sw_exti();
+            } else {
+                printf("\r\nGAME OVER ! Vous avez atteint le niveau %d\r\n", current_level_length - 1);
+                for (int i = 0; i < 3; i++) {
+                    set_led_group();
+                    tempo_500ms();
+                    clear_led_group();
+                    tempo_500ms();
+                }
+                enable_sw_exti();
+                break;
+            }
         }
+        tempo_500ms();
+        tempo_500ms();
+        tempo_500ms();
+        tempo_500ms();
+        current_level_length = 0;
     }
     return 0;
 }
