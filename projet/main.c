@@ -384,7 +384,7 @@ int main(void) {
     init_BUZZER();
 
     printf("\e[2J\e[1;1H\r\n"); // Pour clear le terminal
-    // printf("\e[1;4;31mSimonTM32 v1.0\e[00m");
+    // Affichage du logo
     printf("\e[1;31m   _____ _                    _______ __  __ ____ ___  ");
     retour_ligne();
     printf("  / ____(_)      v1.0        |__   __|  \\/  |___ \\__ \\ ");
@@ -461,9 +461,9 @@ int main(void) {
                         case 4: current_switch_pin = SWITCH_1; break;
                     }
 
-                    tempo_500ms();
+                    tempo_set_ms(200);
                     while (is_on(current_switch_pin)){;}
-                    tempo_500ms();
+                    tempo_set_ms(200);
                     enable_sw_exti();
                 }
             }
