@@ -8,6 +8,7 @@
 #include <libopencm3/stm32/usart.h>
 #include <libopencm3/stm32/rng.h>
 #include <libopencmsis/core_cm3.h>
+#include <libopencm3/stm32/timer.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -25,6 +26,11 @@
 #define SWITCH_4 GPIO6
 
 #define MAX_SEQENCE_LENGTH 50
+
+#define NOTE_C4  262
+#define NOTE_E4  330
+#define NOTE_G4  392
+#define NOTE_C5  523
 
 uint32_t systick_cpt=0;
 volatile uint32_t freq_systick=1000;
@@ -164,6 +170,45 @@ int is_on(uint16_t sw){
     return gpio_get(GPIOB, sw);
 }
 
+void init_BUZZER_GPIO(void){
+    rcc_periph_clock_enable(RCC_GPIOB);
+    gpio_mode_setup(GPIOB, GPIO_MODE_AF, GPIO_PUPD_NONE, GPIO9);
+    gpio_set_af(GPIOB, GPIO_AF2, GPIO9);
+}
+
+void init_BUZZER_PWM(void) {
+    rcc_periph_clock_enable(RCC_TIM4);
+    timer_set_prescaler(TIM4, 84 - 1);
+    timer_set_mode(TIM4, TIM_CR1_CKD_CK_INT, TIM_CR1_CMS_EDGE, TIM_CR1_DIR_UP);
+    timer_enable_preload(TIM4);
+    timer_continuous_mode(TIM4);
+    timer_set_oc_mode(TIM4, TIM_OC4, TIM_OCM_PWM1);
+    timer_enable_oc_preload(TIM4, TIM_OC4);
+    timer_set_oc_polarity_high(TIM4, TIM_OC4);
+    timer_enable_oc_output(TIM4, TIM_OC4);
+    timer_enable_counter(TIM4);
+}
+
+void init_BUZZER(void){
+    init_BUZZER_GPIO();
+    init_BUZZER_PWM();
+}
+
+void buzzer_play(uint32_t freq) {
+    if (freq == 0) {
+        timer_disable_oc_output(TIM4, TIM_OC4);
+        return;
+    }
+    uint32_t period = 1000000 / freq;
+    timer_set_period(TIM4, period);
+    timer_set_oc_value(TIM4, TIM_OC4, 50);
+    timer_enable_oc_output(TIM4, TIM_OC4);
+}
+
+void buzzer_stop(void) {
+    timer_disable_oc_output(TIM4, TIM_OC4);
+}
+
 int generate_next_led_index(void) {
     return (rand() % 4) + 1;
 }
@@ -193,6 +238,13 @@ __attribute__((optimize("O0"))) void tempo_500ms(void) {
     }
 }
 
+void tempo_set_ms(uint32_t ms) {
+    uint32_t start = systick_cpt;
+    while ((systick_cpt - start) < ms) {
+        __asm__("nop");
+    }
+}
+
 void init_USART(void) {
     rcc_periph_clock_enable(RCC_GPIOA);
     rcc_periph_clock_enable(RCC_USART2);
@@ -217,13 +269,16 @@ void systick_init(uint32_t freq) {
 
 volatile uint32_t led_on_time_ms = 0;
 volatile uint16_t current_led_to_flash = 0;
+volatile uint16_t freq_buzzer = 0;
 
 void sys_tick_handler() {
     systick_cpt += incr; 
     if (current_led_to_flash != 0) {
         if (led_on_time_ms < 500) {
+            buzzer_play(freq_buzzer);
             led_on_time_ms++;
         } else {
+            buzzer_stop();
             clear_led(current_led_to_flash);
             current_led_to_flash = 0;
             led_on_time_ms = 0;
@@ -326,9 +381,23 @@ int main(void) {
     systick_init(1000);
     init_BP();
     init_switches();
+    init_BUZZER();
 
     printf("\e[2J\e[1;1H\r\n"); // Pour clear le terminal
-    printf("\e[01;31m\tSimonTM32 v0.1\e[00m\r\n");
+    // printf("\e[1;4;31mSimonTM32 v1.0\e[00m");
+    printf("\e[1;31m   _____ _                    _______ __  __ ____ ___  ");
+    retour_ligne();
+    printf("  / ____(_)      v1.0        |__   __|  \\/  |___ \\__ \\ ");
+    retour_ligne();
+    printf(" | (___  _ _ __ ___   ___  _ __ | |  | \\  / | __) | ) |");
+    retour_ligne();
+    printf("  \\___ \\| | '_ ` _ \\ / _ \\| '_ \\| |  | |\\/| ||__ < / / ");
+    retour_ligne();
+    printf("  ____) | | | | | | | (_) | | | | |  | |  | |___) / /_ ");
+    retour_ligne();
+    printf(" |_____/|_|_| |_| |_|\\___/|_| |_|_|  |_|  |_|____/____|\e[0m");
+
+    retour_ligne();
 
     while(1){
         clear_led_group();
@@ -336,15 +405,22 @@ int main(void) {
 
         // On trouve une graine pour avoir une partie aléatoire
         uint16_t tmp = 0;
-        printf("Appuyez sur le bouton USER pour commencer la partie.");
+        printf("\e[90mAppuyez sur le bouton USER pour commencer la partie.\e[0m");
+        retour_ligne();
+        retour_ligne();
         while (GPIOC_IDR & (1 << 13))
             tmp++;
         srand(tmp);
 
+        buzzer_play(2000);
+        tempo_set_ms(200);
+        buzzer_stop();
+
         current_level_length = 0;
         while (1){
             current_level_length++;
-            printf("\r\n--- NIVEAU %d ---\r\n", current_level_length);
+            printf("\e[4;33mNIVEAU %d\e[0m", current_level_length);
+            retour_ligne();
             
             if (current_level_length <= MAX_SEQENCE_LENGTH)
                 sequence_master[current_level_length - 1] = generate_next_led_index(); 
@@ -365,6 +441,7 @@ int main(void) {
             is_user_turn = true;
             user_input_index = 0;
             
+            freq_buzzer = 300;
             printf("Votre tour ! Répétez la séquence...\r\n");
 
             // Gestion de l'entrée utilisateur
@@ -374,6 +451,7 @@ int main(void) {
                     disable_sw_exti();
                     check_user_input(last_pressed_index);
                     pending_input = 0;
+                    freq_buzzer += 20;
 
                     uint16_t current_switch_pin = 0;
                     switch (last_pressed_index) {
@@ -390,23 +468,27 @@ int main(void) {
                 }
             }
             if (user_input_index == current_level_length) {
-                printf("Réussi ! Préparation du niveau suivant...\r\n");
+                printf("\e[32mRéussi ! \e[0mPréparation du niveau suivant...");
                 tempo_500ms();
                 enable_sw_exti();
             } else {
-                printf("\r\nGAME OVER ! Vous avez atteint le niveau %d\r\n", current_level_length - 1);
+                retour_ligne();
+                printf("\e[1;31mGAME OVER ! \e[0mVous avez atteint le niveau %d", current_level_length - 1);
+                retour_ligne();
                 for (int i = 0; i < 3; i++) {
                     set_led_group();
+                    buzzer_play(100);
                     tempo_500ms();
                     clear_led_group();
+                    buzzer_stop();
                     tempo_500ms();
                 }
                 enable_sw_exti();
                 break;
             }
+            retour_ligne();
+            retour_ligne();
         }
-        tempo_500ms();
-        tempo_500ms();
         tempo_500ms();
         tempo_500ms();
     }
