@@ -19,10 +19,10 @@
 #define LED_3 GPIO4
 #define LED_4 GPIO5
 
-#define SWITCH_1 GPIO6
-#define SWITCH_2 GPIO5
-#define SWITCH_3 GPIO4
-#define SWITCH_4 GPIO3
+#define SWITCH_1 GPIO3
+#define SWITCH_2 GPIO4
+#define SWITCH_3 GPIO5
+#define SWITCH_4 GPIO6
 
 #define MAX_SEQENCE_LENGTH 50
 
@@ -186,19 +186,12 @@ void button_irqPC13_init(void) {
     nvic_set_priority(NVIC_EXTI15_10_IRQ, 200);
 }
 
-/* Ne pas optimiser cette fonction : on dépend du nombre
- * approximatif d'instructions qu'elle exécute
- */
 __attribute__((optimize("O0"))) void tempo_500ms(void) {
     volatile uint32_t duree;
-    /* estimation, suppose que le compilateur n'optimise pas trop... */
     for (duree = 0; duree < 5600000; duree++) {
         ;
     }
 }
-
-/* fonction agissant comme une barrière pour les accès mémoires */
-inline static void barriere(void) { __asm__ volatile("" ::: "memory"); }
 
 void init_USART(void) {
     rcc_periph_clock_enable(RCC_GPIOA);
@@ -222,37 +215,15 @@ void systick_init(uint32_t freq) {
     systick_interrupt_enable();
 }
 
-/* La liste des traitants pré-configurés avec libopencm3 est disponible ici :
-   http://libopencm3.org/docs/latest/stm32f4/html/group__CM3__nvic__isrprototypes__STM32F4.html
-   en plus des traitants de bases visibles ici :
-   http://libopencm3.org/docs/latest/stm32f4/html/group__CM3__nvic__defines.html
-
-   Vous pourrez être particulièrement intéressés par
-   - void sys_tick_handler(void)
-   - void exti15_10_isr(void)
-   - void usart2_isr(void)
-*/
-
-/* L'attibut "interrupt" n'est plus nécessaire sur l'architecture
- * ARM-Cortex-M4 : Les fonctions d'interruption respectent les
- * conventions d'appel de la plateforme.  Voir par exemple le
- * paragraphe "Exception Entry & Exit" de
- * https://interrupt.memfault.com/blog/arm-cortex-m-exceptions-and-nvic
- */
-// __attribute__((interrupt))
-
 volatile uint32_t led_on_time_ms = 0;
 volatile uint16_t current_led_to_flash = 0;
 
 void sys_tick_handler() {
     systick_cpt += incr; 
-    
-    // Gère le temps d'allumage des LEDs pour le feedback
     if (current_led_to_flash != 0) {
-        if (led_on_time_ms < 100) { // Allume la LED pendant 100 ms (ou autre valeur)
+        if (led_on_time_ms < 500) {
             led_on_time_ms++;
         } else {
-            // Le temps est écoulé, on éteint la LED et on réinitialise.
             clear_led(current_led_to_flash);
             current_led_to_flash = 0;
             led_on_time_ms = 0;
@@ -260,50 +231,11 @@ void sys_tick_handler() {
     }
 }
 
-void _putc(const char c) {
-    while ((USART2_SR & 0x80) == 0)
-        ;
-    USART2_DR = c;
-}
-
-void _puts(const char *c) {
-    int len = strlen(c);
-    for (int i = 0; i < len; i++) {
-        _putc(c[i]);
-    }
-}
-
-char _getc(void) {
-    /* À compléter */
-    return 0;
-}
-
-/* Fonction non bloquante envoyant une chaîne par l'UART */
-int _async_puts(const char *s) {
-    /* Cette fonction doit utiliser un traitant d'interruption
-     * pour gérer l'envoi de la chaîne s (qui doit rester
-     * valide pendant tout l'envoi). Elle doit donc être
-     * non bloquante (pas d'attente active non plus) et
-     * renvoyer 0.
-     *
-     * Si une chaîne est déjà en cours d'envoi, cette
-     * fonction doit renvoyer 1 (et ignorer la nouvelle
-     * chaîne).
-     *
-     * Si s est NULL, le code de retour permet de savoir
-     * si une chaîne est encore en cours d'envoi ou si
-     * une nouvelle chaîne peut être envoyée.
-     */
-    /* À compléter */
-    (void)s; // to avoid unused paramater warning
-    return 0;
-}
-
 static volatile uint32_t mode = 0;
 
 void exti15_10_isr() {
     exti_reset_request(EXTI13);
-    mode = mode ^ 1; /* switch the mode value 0 <-> 1 */
+    mode = mode ^ 1;
 }
 
 void afficher(char c){
@@ -318,10 +250,10 @@ void retour_ligne(void){
 volatile bool is_exti_enabled = true;
 
 void disable_sw_exti(void) {
-    exti_disable_request(EXTI3); // Switch 4
-    exti_disable_request(EXTI4); // Switch 3
-    exti_disable_request(EXTI5); // Switch 2
-    exti_disable_request(EXTI6); // Switch 1
+    exti_disable_request(EXTI3);
+    exti_disable_request(EXTI4);
+    exti_disable_request(EXTI5);
+    exti_disable_request(EXTI6);
     exti_reset_request(EXTI3);
     exti_reset_request(EXTI4);
     exti_reset_request(EXTI5);
@@ -362,29 +294,29 @@ void check_user_input(int pressed_led_index) {
     }
 }
 
-
+// Les 3 fonctions suivantes gèrent les interruptions causées par les interrupteurs.
 void exti3_isr(void) {
     exti_reset_request(EXTI3);
     if (is_user_turn && pending_input == 0)
-        pending_input = 1;
+        pending_input = 4;
 }
 
 void exti4_isr(void) { 
     exti_reset_request(EXTI4);
     if (is_user_turn && pending_input == 0)
-        pending_input = 2;
+        pending_input = 3;
 }
 
 void exti9_5_isr(void) { 
     if (exti_get_flag_status(EXTI5)){
         exti_reset_request(EXTI5);
         if (is_user_turn && pending_input == 0)
-            pending_input = 3;
+            pending_input = 2;
     }
     if (exti_get_flag_status(EXTI6)){
         exti_reset_request(EXTI6);
         if (is_user_turn && pending_input == 0)
-            pending_input = 4;
+            pending_input = 1;
     }
 }
 
@@ -402,12 +334,14 @@ int main(void) {
         clear_led_group();
         retour_ligne();
 
+        // On trouve une graine pour avoir une partie aléatoire
         uint16_t tmp = 0;
         printf("Appuyez sur le bouton USER pour commencer la partie.");
         while (GPIOC_IDR & (1 << 13))
             tmp++;
         srand(tmp);
 
+        current_level_length = 0;
         while (1){
             current_level_length++;
             printf("\r\n--- NIVEAU %d ---\r\n", current_level_length);
@@ -419,11 +353,10 @@ int main(void) {
                 break; 
             }
 
+            // Affichage de la séquence de led courante que l'utilisateur aura à répéter
             for (int i = 0; i < current_level_length; i++) {            
                 uint16_t pin = get_pin_from_index(sequence_master[i]);
                 set_led(pin);
-                printf("LED_%d", sequence_master[i]);
-                retour_ligne();
                 tempo_500ms();
                 clear_led(pin);
                 tempo_500ms();
@@ -434,12 +367,14 @@ int main(void) {
             
             printf("Votre tour ! Répétez la séquence...\r\n");
 
+            // Gestion de l'entrée utilisateur
             while (is_user_turn && user_input_index < current_level_length) {
                 if (pending_input != 0) {
                     int last_pressed_index = pending_input; 
                     disable_sw_exti();
                     check_user_input(last_pressed_index);
                     pending_input = 0;
+
                     uint16_t current_switch_pin = 0;
                     switch (last_pressed_index) {
                         case 1: current_switch_pin = SWITCH_4; break;
@@ -447,20 +382,10 @@ int main(void) {
                         case 3: current_switch_pin = SWITCH_2; break;
                         case 4: current_switch_pin = SWITCH_1; break;
                     }
-                    if (is_on(current_switch_pin))
-                        printf("ison");
-                    else
-                        printf("isoff");
-                    retour_ligne();
-                    
-                    tempo_500ms();
-                    while (is_on(current_switch_pin)) {
-                        ;
-                    }
 
-                    printf("isoff2");
-                    retour_ligne();
-                    pending_input = 0;
+                    tempo_500ms();
+                    while (is_on(current_switch_pin)){;}
+                    tempo_500ms();
                     enable_sw_exti();
                 }
             }
@@ -484,7 +409,6 @@ int main(void) {
         tempo_500ms();
         tempo_500ms();
         tempo_500ms();
-        current_level_length = 0;
     }
     return 0;
 }
